@@ -18,3 +18,9 @@ jobs:
         with:
           name: omarchy-rgcubexx
           path: out/
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs
+          path: work/teknix/out/anbernic-h700/*.log
+          if-no-files-found: ignore

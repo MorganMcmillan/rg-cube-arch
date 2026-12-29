@@ -28,6 +28,9 @@ grep -q '^MODEL_DEFAULT=rgcubexx' "$B/board.conf"
 # switching modes must stop the other one
 sed -i 's/^Conflicts=getty@tty1.service$/Conflicts=getty@tty1.service teknix-desktop.service/' \
   "$T/profiles/handheld-mini/overlay/etc/systemd/system/teknix-handheld.service"
+# TekNix expects an Arch host; Ubuntu keeps chroot in /usr/sbin
+sed -i 's|env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/bin HOME=/root|env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin HOME=/root|' "$T/builder/build-image.sh"
+grep -q '/usr/bin:/usr/sbin HOME=/root' "$T/builder/build-image.sh"
 # Omarchy assumes a large screen: draw at 1x on the 720x720 panel
 cat >> "$B/image.sh" <<'HOOK'
 
