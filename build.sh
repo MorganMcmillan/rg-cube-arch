@@ -3,7 +3,7 @@
 # Needs: aarch64 Ubuntu 24.04, sudo, network. Run as a normal user, not root.
 set -euo pipefail
 TEKNIX_REF=902567e1e952424a6d4d8faf2eca39778dfd3ea0
-REPO_URL=https://github.com/Yuki-init/teknix-packages/releases/download/repo-aarch64
+PACKAGES_REF=d60cfe0ba68753d60f8beeb197fc20c491398dae
 ALARM_KEY=68B3537F39A313B3E574D06777193F152BDBE6A6
 ROOT=$(cd "$(dirname "$0")" && pwd); W=$ROOT/work; T=$W/teknix
 [ "$(uname -m)" = aarch64 ] || { echo "needs an aarch64 host" >&2; exit 1; }
@@ -39,21 +39,6 @@ user_setup() {
 }
 HOOK
 
-echo "== TekNix's prebuilt packages"
-curl -fsSL --retry 3 -o "$W/teknix.db" "$REPO_URL/teknix.db"
-rm -rf "$W/db"; mkdir "$W/db"; bsdtar -xf "$W/teknix.db" -C "$W/db"
-for n in $(cat "$T"/base/local-packages.txt "$T"/profiles/{handheld-mini,desktop}/local-packages.txt | sed 's/#.*//' | awk 'NF{print $1}'); do
-  d=
-  for f in "$W"/db/*/desc; do
-    [ "$(awk '/^%NAME%$/{getline; print; exit}' "$f")" = "$n" ] && { d=$f; break; }
-  done
-  [ -n "$d" ] || { echo "package $n is not in the [teknix] repo" >&2; exit 1; }
-  f=$(awk '/^%FILENAME%$/{getline; print; exit}' "$d")
-  sum=$(awk '/^%SHA256SUM%$/{getline; print; exit}' "$d")
-  curl -fsSL --retry 3 -o "$W/pkgs/$f" "$REPO_URL/$f"
-  echo "$sum  $W/pkgs/$f" | sha256sum -c --quiet
-done
-
 echo "== Arch Linux ARM tarball (signature checked)"
 TAR=$W/ArchLinuxARM-aarch64-latest.tar.gz
 URL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
@@ -77,6 +62,27 @@ if [ ! -x "$C/usr/bin/gcc" ]; then
     run pacman --noconfirm --disable-sandbox -Syu --needed base-devel bc dtc swig python python-setuptools \
       openssl cpio kmod libelf pahole git rsync perl' _ "$C"
 fi
+
+echo "== TekNix's own packages, built from its recipes at $PACKAGES_REF"
+P=$W/teknix-packages
+[ -d "$P/.git" ] || git init -q "$P"
+git -C "$P" fetch -q --depth 1 https://github.com/Yuki-init/teknix-packages "$PACKAGES_REF"
+git -C "$P" reset -q --hard FETCH_HEAD
+sudo unshare --mount --pid --fork bash -ec '
+  C=$1; mount --bind $C $C; mount -t proc proc $C/proc; mount --rbind /dev $C/dev
+  cp -L /etc/resolv.conf $C/etc/resolv.conf
+  mkdir -p $C/recipes $C/out; mount --bind $2 $C/recipes; mount --bind $3 $C/out
+  run() { chroot $C /usr/bin/env PATH=/usr/bin "$@"; }
+  run pacman --noconfirm --disable-sandbox -S --needed git cmake scdoc fontconfig libxkbcommon wayland pango cairo \
+    sdl12-compat sdl_image sdl_ttf sdl_mixer libpng libjpeg-turbo zlib qt6-base qt6-declarative qt6-svg sdl3
+  run id builder >/dev/null 2>&1 || run useradd -m builder
+  for n in teknix-branding wvkbd simplemenu teknix-frontends teknix-portmaster yukilaunch; do
+    echo "-- $n"
+    run rm -rf /home/builder/$n; run cp -r /recipes/$n /home/builder/; run chown -R builder: /home/builder/$n
+    # -d: runtime dependencies are installed into the image, not needed to package
+    run su builder -c "cd /home/builder/$n && makepkg -fd --nocheck --skippgpcheck"
+    cp -v $C/home/builder/$n/*.pkg.tar.* $C/out/
+  done' _ "$C" "$P" "$W/pkgs"
 
 echo "== bootloader, kernel, image"
 mkdir -p "$T/work/dl"; cp "$TAR" "$T/work/dl/"
