@@ -31,14 +31,34 @@ sed -i 's/^Conflicts=getty@tty1.service$/Conflicts=getty@tty1.service teknix-des
 # TekNix expects an Arch host; Ubuntu keeps chroot in /usr/sbin
 sed -i 's|env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/bin HOME=/root|env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin HOME=/root|' "$T/builder/build-image.sh"
 grep -q '/usr/bin:/usr/sbin HOME=/root' "$T/builder/build-image.sh"
-# Omarchy assumes a large screen: draw at 1x on the 720x720 panel
+# TekNix pairs its desktop with a bigger handheld profile, which brings these along; Omarchy needs them too
+printf '%s\n' xdg-user-dirs xdg-utils desktop-file-utils zram-generator udisks2 inetutils socat dconf btop fastfetch \
+  >> "$B/packages.txt"
+# BlueZ needs uhid for Bluetooth keyboards, and TekNix's H700 kernel leaves it out
+echo 'CONFIG_UHID=y' >> "$T/kernels/h700/config.fragment"
 cat >> "$B/image.sh" <<'HOOK'
 
+# runs last, after Omarchy's own user setup
 user_setup() {
-  mkdir -p "$H/.config/hypr"
+  mkdir -p "$H/.config/hypr" "$H/.config/uwsm/env.d" "$H/.local/state/omarchy/toggles/hypr"
+  # Omarchy assumes a large screen: draw at 1x on the 720x720 panel
   printf '%s\n' 'hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })' \
     'hl.env("GDK_SCALE", "1")' >> "$H/.config/hypr/monitors.lua"
-  in_root chown -R alarm:alarm /home/alarm/.config/hypr
+  # a tap on the power button suspends (teknix-powerkey); don't open Omarchy's power menu as well
+  echo 'hl.unbind("XF86PowerOff")' >> "$H/.config/hypr/bindings.lua"
+  echo 'export LIBSEAT_BACKEND=seatd' > "$H/.config/uwsm/env.d/50-h700"
+  # small GPU: no animations, no transparency
+  cp "$R"/usr/share/omarchy/default/hypr/toggles/{no-animations,window-opaque}.lua "$H/.local/state/omarchy/toggles/hypr/"
+  in_root chown -R alarm:alarm /home/alarm/.config /home/alarm/.local
+
+  # 1 GB of RAM. Omarchy reserves 1 GB for the desktop alone, so apply its low-memory setup (which reads the RAM size,
+  # here the device's rather than the build machine's), and let the desktop itself use compressed swap.
+  echo 'MemTotal: 1000000 kB' > "$R/tmp/meminfo"
+  in_root env OMARCHY_MEMINFO=/tmp/meminfo bash /usr/share/omarchy/install/hardware/low-memory.sh
+  [ -f "$R/etc/systemd/zram-generator.conf.d/95-omarchy-low-memory.conf" ]
+  printf '[Slice]\nMemorySwapMax=infinity\n' > "$R/etc/systemd/user/session.slice.d/zzz-cubexx.conf"
+  # Omarchy starts a hidden Chrome at login to make it open faster: too much memory here
+  ln -sf /dev/null "$R/etc/systemd/user/omarchy-browser-prewarm.service"
 }
 HOOK
 

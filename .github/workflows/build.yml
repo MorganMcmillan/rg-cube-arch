@@ -26,4 +26,4 @@ jobs:
           if-no-files-found: ignore
       - name: Show build logs
         if: failure()
-        run: tail -n 60 work/teknix/out/anbernic-h700/*.log || true
+        run: df -h /; tail -n 60 work/teknix/out/anbernic-h700/*.log || true
